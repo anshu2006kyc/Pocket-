@@ -1,0 +1,120 @@
+{
+  "entities": {
+    "UserWorkspaceState": {
+      "title": "User Workspace State",
+      "description": "Cloud-synced PocketPulse trading bot configuration, schedule, human greetings, and channel rebranding rules owned by the authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Firebase Auth UID of the workspace owner." },
+        "activeAsset": { "type": "string", "description": "Active Pocket Option asset symbol." },
+        "activeTimeframe": { "type": "string", "description": "Expiry timeframe: M1, M3, or M5." },
+        "riskResetAfterMs": { "type": "number", "description": "Unix ms timestamp after which session risk guard resets." },
+        "config": { "type": "object", "description": "StrategyConfig parameters, weights, editable broker CTA (brokerButtonEnabled, brokerButtonText, brokerJoinUrl), DM handle/button settings (@TraderOnlineluter), riskManagement, and compounding calculator settings." },
+        "dailySchedule": { "type": "object", "description": "Automated 24/7 session schedule parameters including mode24x7, useLivePocketOptionScreenshot, autoTradeOnPocketOption, allowRealAccountTrading, strictRealAccountOnly, strictMarketMatch, sniperFilterEnabled, autoScanBestPair, and daily quotas up to 2000." },
+        "humanMessaging": { "type": "object", "description": "Daily natural greeting schedule without large image blobs." },
+        "rebrandConfig": { "type": "object", "description": "Channel Auto-Button Stamper (autoStampChannelPosts), Cloner, and Rebrander rules (no image blobs)." },
+        "stickerConfig": { "type": "object", "description": "Custom @TraderOnlineluter Telegram sticker settings (theme, artStyle, mode, animated, badgeTitle, badgeSubtitle, pack URL / file ID, triggers; no base64 image blobs)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "activeAsset",
+        "activeTimeframe",
+        "riskResetAfterMs",
+        "config",
+        "dailySchedule",
+        "humanMessaging",
+        "rebrandConfig",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SignalRecord": {
+      "title": "Trading Signal Record",
+      "description": "Structured Pocket Option signal broadcast and resolved WIN/MTG_WIN/LOSS outcome owned by the user (image blobs stripped).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "id": { "type": "string" },
+        "asset": { "type": "string" },
+        "timeframe": { "type": "string" },
+        "direction": { "type": "string" },
+        "entryPrice": { "type": "number" },
+        "confidence": { "type": "number" },
+        "timestamp": { "type": "number" },
+        "entryTimeUtc": { "type": "string" },
+        "martingaleTimeUtc": { "type": "string" },
+        "payout": { "type": "number" },
+        "outcome": { "type": "string" },
+        "profitDelta": { "type": "number" },
+        "sentToTelegram": { "type": "boolean" },
+        "poTradeExecuted": { "type": "boolean" },
+        "poTradeNote": { "type": "string", "maxLength": 240 },
+        "poAccountType": { "type": "string", "enum": ["DEMO", "REAL", "UNKNOWN"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "asset",
+        "timeframe",
+        "direction",
+        "entryPrice",
+        "confidence",
+        "timestamp",
+        "entryTimeUtc",
+        "martingaleTimeUtc",
+        "payout",
+        "outcome",
+        "profitDelta",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RebrandLog": {
+      "title": "Rebranded Channel Post Log",
+      "description": "Audit log of channel posts rebranded with user handle, affiliate link CTA, and promo code.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "id": { "type": "string" },
+        "source": { "type": "string" },
+        "originalText": { "type": "string" },
+        "rebrandedText": { "type": "string" },
+        "hadImage": { "type": "boolean" },
+        "deliveredToTelegram": { "type": "boolean" },
+        "timestamp": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "source",
+        "originalText",
+        "rebrandedText",
+        "hadImage",
+        "deliveredToTelegram",
+        "timestamp",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/workspace/{workspaceId}": {
+      "schema": { "$ref": "#/entities/UserWorkspaceState" },
+      "description": "User-owned PocketPulse workspace document storing strategy, risk guard, schedule, greetings, and channel rebrand rules."
+    },
+    "/users/{userId}/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/SignalRecord" },
+      "description": "User-owned trading signal ledger collection synced across devices without base64 blobs."
+    },
+    "/users/{userId}/rebrandLogs/{logId}": {
+      "schema": { "$ref": "#/entities/RebrandLog" },
+      "description": "User-owned audit log of rebranded channel posts."
+    }
+  }
+}

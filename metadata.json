@@ -1,0 +1,5 @@
+{
+  "name": "PocketPulse Bot Studio",
+  "description": "Pocket Option Telegram Signal Bot & Quantitative Strategy Trainer with live candlestick charts, multi-pair scanner, risk guard, channel forwarder, and Firebase Cloud DB.",
+  "requestFramePermissions": []
+}

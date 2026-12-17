@@ -1,0 +1,435 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Default Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Reusable Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNumRange(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidRiskConfig(rm) {
+      return rm is map &&
+        rm.keys().hasAll([
+          'dailyStopLossEnabled',
+          'dailyStopLossAmount',
+          'dailyTakeProfitEnabled',
+          'dailyTakeProfitAmount',
+          'coolDownEnabled',
+          'maxConsecutiveLosses',
+          'coolDownMinutes'
+        ]) &&
+        rm.keys().hasOnly([
+          'dailyStopLossEnabled',
+          'dailyStopLossAmount',
+          'dailyTakeProfitEnabled',
+          'dailyTakeProfitAmount',
+          'coolDownEnabled',
+          'maxConsecutiveLosses',
+          'coolDownMinutes'
+        ]) &&
+        rm.dailyStopLossEnabled is bool &&
+        isNumRange(rm.dailyStopLossAmount, 10, 50000) &&
+        rm.dailyTakeProfitEnabled is bool &&
+        isNumRange(rm.dailyTakeProfitAmount, 10, 100000) &&
+        rm.coolDownEnabled is bool &&
+        isNumRange(rm.maxConsecutiveLosses, 1, 10) &&
+        isNumRange(rm.coolDownMinutes, 1, 240);
+    }
+
+    function isValidCompoundingConfig(comp) {
+      return comp is map &&
+        comp.keys().hasAll([
+          'accountBalance',
+          'baseRiskPct',
+          'martingaleSteps',
+          'martingaleMultiplier',
+          'compoundingSessions',
+          'reinvestProfitPct',
+          'winsPerSession'
+        ]) &&
+        comp.keys().hasOnly([
+          'accountBalance',
+          'baseRiskPct',
+          'martingaleSteps',
+          'martingaleMultiplier',
+          'compoundingSessions',
+          'reinvestProfitPct',
+          'winsPerSession'
+        ]) &&
+        isNumRange(comp.accountBalance, 10, 1000000) &&
+        isNumRange(comp.baseRiskPct, 0.25, 50) &&
+        isNumRange(comp.martingaleSteps, 0, 4) &&
+        isNumRange(comp.martingaleMultiplier, 1.2, 3.5) &&
+        isNumRange(comp.compoundingSessions, 1, 12) &&
+        isNumRange(comp.reinvestProfitPct, 25, 100) &&
+        isNumRange(comp.winsPerSession, 1, 10);
+    }
+
+    function isValidWeights(w) {
+      return w is map &&
+        w.keys().hasAll(['ema', 'rsi', 'macd', 'bb', 'stoch']) &&
+        w.keys().hasOnly(['ema', 'rsi', 'macd', 'bb', 'stoch']) &&
+        isNumRange(w.ema, 0, 5) &&
+        isNumRange(w.rsi, 0, 5) &&
+        isNumRange(w.macd, 0, 5) &&
+        isNumRange(w.bb, 0, 5) &&
+        isNumRange(w.stoch, 0, 5);
+    }
+
+    function isValidStrategyConfig(cfg) {
+      return cfg is map &&
+        cfg.keys().hasAll([
+          'id', 'name', 'rsiPeriod', 'rsiOverbought', 'rsiOversold',
+          'emaFast', 'emaSlow', 'bbPeriod', 'bbStdDev', 'weights',
+          'minConfidence', 'useMartingale', 'stakeAmount', 'riskManagement',
+          'language', 'channelFooter', 'brokerJoinUrl', 'brokerButtonText'
+        ]) &&
+        cfg.keys().hasOnly([
+          'id', 'name', 'rsiPeriod', 'rsiOverbought', 'rsiOversold',
+          'emaFast', 'emaSlow', 'bbPeriod', 'bbStdDev', 'weights',
+          'minConfidence', 'useMartingale', 'stakeAmount', 'riskManagement',
+          'compounding', 'language', 'channelFooter', 'brokerJoinUrl',
+          'brokerButtonEnabled', 'brokerButtonText', 'dmUsername',
+          'dmButtonEnabled', 'dmButtonText', 'trainedAt'
+        ]) &&
+        isStr(cfg.id, 1, 80) &&
+        isStr(cfg.name, 1, 100) &&
+        isNumRange(cfg.rsiPeriod, 5, 30) &&
+        isNumRange(cfg.rsiOverbought, 55, 90) &&
+        isNumRange(cfg.rsiOversold, 10, 45) &&
+        isNumRange(cfg.emaFast, 3, 25) &&
+        isNumRange(cfg.emaSlow, 10, 60) &&
+        isNumRange(cfg.bbPeriod, 10, 40) &&
+        isNumRange(cfg.bbStdDev, 1, 4) &&
+        isValidWeights(cfg.weights) &&
+        isNumRange(cfg.minConfidence, 50, 95) &&
+        cfg.useMartingale is bool &&
+        isNumRange(cfg.stakeAmount, 1, 10000) &&
+        isValidRiskConfig(cfg.riskManagement) &&
+        (!('compounding' in cfg) || isValidCompoundingConfig(cfg.compounding)) &&
+        cfg.language in ['en', 'hinglish'] &&
+        isStr(cfg.channelFooter, 0, 120) &&
+        (cfg.brokerJoinUrl == '' || (isStr(cfg.brokerJoinUrl, 8, 500) && cfg.brokerJoinUrl.matches('^https?://.*'))) &&
+        (!('brokerButtonEnabled' in cfg) || cfg.brokerButtonEnabled is bool) &&
+        isStr(cfg.brokerButtonText, 0, 64) &&
+        (!('dmUsername' in cfg) || isStr(cfg.dmUsername, 0, 64)) &&
+        (!('dmButtonEnabled' in cfg) || cfg.dmButtonEnabled is bool) &&
+        (!('dmButtonText' in cfg) || isStr(cfg.dmButtonText, 0, 64)) &&
+        (!('trainedAt' in cfg) || isStr(cfg.trainedAt, 0, 64));
+    }
+
+    function isValidDailySchedule(ds) {
+      return ds is map &&
+        ds.keys().hasAll([
+          'enabled', 'startHourUtc', 'endHourUtc', 'maxSignalsPerDay',
+          'attachChartScreenshot', 'autoPostResult', 'intervalMinutes',
+          'sentTodayCount', 'sentTodayDate'
+        ]) &&
+        ds.keys().hasOnly([
+          'enabled', 'mode24x7', 'startHourUtc', 'endHourUtc', 'maxSignalsPerDay',
+          'attachChartScreenshot', 'useLivePocketOptionScreenshot',
+          'autoTradeOnPocketOption', 'allowRealAccountTrading', 'strictRealAccountOnly',
+          'strictMarketMatch', 'sniperFilterEnabled',
+          'autoPostResult', 'autoScanBestPair', 'intervalMinutes',
+          'sentTodayCount', 'sentTodayDate'
+        ]) &&
+        ds.enabled is bool &&
+        (!('mode24x7' in ds) || ds.mode24x7 is bool) &&
+        isNumRange(ds.startHourUtc, 0, 23) &&
+        isNumRange(ds.endHourUtc, 0, 23) &&
+        isNumRange(ds.maxSignalsPerDay, 1, 2000) &&
+        ds.attachChartScreenshot is bool &&
+        (!('useLivePocketOptionScreenshot' in ds) || ds.useLivePocketOptionScreenshot is bool) &&
+        (!('autoTradeOnPocketOption' in ds) || ds.autoTradeOnPocketOption is bool) &&
+        (!('allowRealAccountTrading' in ds) || ds.allowRealAccountTrading is bool) &&
+        (!('strictRealAccountOnly' in ds) || ds.strictRealAccountOnly is bool) &&
+        (!('strictMarketMatch' in ds) || ds.strictMarketMatch is bool) &&
+        (!('sniperFilterEnabled' in ds) || ds.sniperFilterEnabled is bool) &&
+        ds.autoPostResult is bool &&
+        (!('autoScanBestPair' in ds) || ds.autoScanBestPair is bool) &&
+        ds.intervalMinutes in [1, 3, 5] &&
+        isNumRange(ds.sentTodayCount, 0, 2000) &&
+        isStr(ds.sentTodayDate, 8, 20);
+    }
+
+    function isValidHumanSlot(s) {
+      return s is map &&
+        s.keys().hasAll(['slot', 'label', 'enabled', 'hourLocal']) &&
+        s.keys().hasOnly(['slot', 'label', 'enabled', 'hourLocal', 'lastSentDate', 'customMessage']) &&
+        s.slot in ['morning', 'afternoon', 'evening', 'night'] &&
+        isStr(s.label, 1, 32) &&
+        s.enabled is bool &&
+        isNumRange(s.hourLocal, 0, 23) &&
+        (!('lastSentDate' in s) || isStr(s.lastSentDate, 0, 20)) &&
+        (!('customMessage' in s) || isStr(s.customMessage, 0, 600));
+    }
+
+    function isValidHumanMessaging(hm) {
+      return hm is map &&
+        hm.keys().hasAll([
+          'enabled', 'timezone', 'hideBotBranding', 'includeTradeButton',
+          'attachImages', 'autoPostProofWithNight', 'slots'
+        ]) &&
+        hm.keys().hasOnly([
+          'enabled', 'timezone', 'hideBotBranding', 'includeTradeButton',
+          'attachImages', 'autoPostProofWithNight', 'slots'
+        ]) &&
+        hm.enabled is bool &&
+        hm.timezone in ['Asia/Kolkata', 'UTC'] &&
+        hm.hideBotBranding is bool &&
+        hm.includeTradeButton is bool &&
+        hm.attachImages is bool &&
+        hm.autoPostProofWithNight is bool &&
+        hm.slots is list &&
+        hm.slots.size() <= 4 &&
+        (hm.slots.size() < 1 || isValidHumanSlot(hm.slots[0])) &&
+        (hm.slots.size() < 2 || isValidHumanSlot(hm.slots[1])) &&
+        (hm.slots.size() < 3 || isValidHumanSlot(hm.slots[2])) &&
+        (hm.slots.size() < 4 || isValidHumanSlot(hm.slots[3]));
+    }
+
+    function isValidRebrandConfig(rb) {
+      return rb is map &&
+        rb.keys().hasAll([
+          'enabled', 'autoRelaySourcePosts', 'sourceChannelFilter',
+          'yourHandle', 'yourPromoCode', 'stripOtherMentions',
+          'replaceLinksWithBroker', 'alwaysAttachTradeButton',
+          'alwaysReplaceWithCustomImage', 'appendFooter',
+          'customHeader', 'customFind', 'customReplace'
+        ]) &&
+        rb.keys().hasOnly([
+          'enabled', 'autoRelaySourcePosts', 'autoStampChannelPosts',
+          'sourceChannelFilter', 'yourHandle', 'yourPromoCode', 'stripOtherMentions',
+          'replaceLinksWithBroker', 'alwaysAttachTradeButton',
+          'alwaysReplaceWithCustomImage', 'appendFooter',
+          'customHeader', 'customFind', 'customReplace'
+        ]) &&
+        rb.enabled is bool &&
+        rb.autoRelaySourcePosts is bool &&
+        (!('autoStampChannelPosts' in rb) || rb.autoStampChannelPosts is bool) &&
+        isStr(rb.sourceChannelFilter, 0, 300) &&
+        isStr(rb.yourHandle, 0, 64) &&
+        isStr(rb.yourPromoCode, 0, 32) &&
+        rb.stripOtherMentions is bool &&
+        rb.replaceLinksWithBroker is bool &&
+        rb.alwaysAttachTradeButton is bool &&
+        rb.alwaysReplaceWithCustomImage is bool &&
+        rb.appendFooter is bool &&
+        isStr(rb.customHeader, 0, 120) &&
+        isStr(rb.customFind, 0, 120) &&
+        isStr(rb.customReplace, 0, 120);
+    }
+
+    function isValidStickerConfig(sc) {
+      return sc is map &&
+        sc.keys().hasAll([
+          'enabled', 'mode', 'theme', 'brandHandle',
+          'badgeTitle', 'badgeSubtitle', 'attachOnSignal',
+          'attachOnWinResult', 'attachOnGreeting', 'attachButtonsOnSticker'
+        ]) &&
+        sc.keys().hasOnly([
+          'enabled', 'animated', 'mode', 'theme', 'artStyle', 'brandHandle',
+          'badgeTitle', 'badgeSubtitle', 'attachOnSignal',
+          'attachOnWinResult', 'attachOnGreeting', 'attachButtonsOnSticker',
+          'stickerFileId', 'stickerPackUrl'
+        ]) &&
+        sc.enabled is bool &&
+        (!('animated' in sc) || sc.animated is bool) &&
+        sc.mode in ['generated', 'file_id', 'pack_url', 'uploaded'] &&
+        sc.theme in ['gold', 'emerald', 'blue', 'crimson'] &&
+        (!('artStyle' in sc) || sc.artStyle in ['crown_vip', 'sniper_bull', 'trophy_boom', 'diamond_pro']) &&
+        isStr(sc.brandHandle, 1, 48) &&
+        isStr(sc.badgeTitle, 1, 28) &&
+        isStr(sc.badgeSubtitle, 1, 28) &&
+        sc.attachOnSignal is bool &&
+        sc.attachOnWinResult is bool &&
+        sc.attachOnGreeting is bool &&
+        sc.attachButtonsOnSticker is bool &&
+        (!('stickerFileId' in sc) || isStr(sc.stickerFileId, 0, 160)) &&
+        (!('stickerPackUrl' in sc) || isStr(sc.stickerPackUrl, 0, 180));
+    }
+
+    function isValidWorkspaceState(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'activeAsset', 'activeTimeframe', 'riskResetAfterMs',
+        'config', 'dailySchedule', 'humanMessaging', 'rebrandConfig',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'activeAsset', 'activeTimeframe', 'riskResetAfterMs',
+        'config', 'dailySchedule', 'humanMessaging', 'rebrandConfig',
+        'stickerConfig', 'createdAt', 'updatedAt'
+      ]) &&
+      data.ownerId == userId &&
+      isStr(data.activeAsset, 3, 32) &&
+      data.activeTimeframe in ['M1', 'M3', 'M5'] &&
+      isNumRange(data.riskResetAfterMs, 0, 9999999999999) &&
+      isValidStrategyConfig(data.config) &&
+      isValidDailySchedule(data.dailySchedule) &&
+      isValidHumanMessaging(data.humanMessaging) &&
+      isValidRebrandConfig(data.rebrandConfig) &&
+      (!('stickerConfig' in data) || isValidStickerConfig(data.stickerConfig)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidSignalRecord(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'id', 'asset', 'timeframe', 'direction', 'entryPrice',
+        'confidence', 'timestamp', 'entryTimeUtc', 'martingaleTimeUtc',
+        'payout', 'outcome', 'profitDelta', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'id', 'asset', 'timeframe', 'direction', 'entryPrice',
+        'confidence', 'timestamp', 'entryTimeUtc', 'martingaleTimeUtc',
+        'payout', 'reasons', 'outcome', 'profitDelta', 'exitPrice', 'candleIndex',
+        'sentToTelegram', 'resultPostedToTelegram',
+        'telegramMessageId', 'resultTelegramMessageId',
+        'poTradeExecuted', 'poTradeNote', 'poAccountType',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.ownerId == userId &&
+      isStr(data.id, 1, 128) &&
+      isStr(data.asset, 3, 32) &&
+      data.timeframe in ['M1', 'M3', 'M5'] &&
+      data.direction in ['CALL', 'PUT'] &&
+      isNumRange(data.entryPrice, 0, 10000000) &&
+      isNumRange(data.confidence, 0, 100) &&
+      isNumRange(data.timestamp, 0, 9999999999999) &&
+      isStr(data.entryTimeUtc, 4, 16) &&
+      isStr(data.martingaleTimeUtc, 4, 16) &&
+      isNumRange(data.payout, 1, 100) &&
+      (!('reasons' in data) || (data.reasons is list && data.reasons.size() <= 8 && (data.reasons.size() == 0 || isStr(data.reasons[0], 0, 200)))) &&
+      data.outcome in ['WIN', 'MTG_WIN', 'LOSS', 'PENDING'] &&
+      isNumRange(data.profitDelta, -100000, 100000) &&
+      (!('exitPrice' in data) || isNumRange(data.exitPrice, 0, 10000000)) &&
+      (!('candleIndex' in data) || isNumRange(data.candleIndex, 0, 1000000)) &&
+      (!('sentToTelegram' in data) || data.sentToTelegram is bool) &&
+      (!('resultPostedToTelegram' in data) || data.resultPostedToTelegram is bool) &&
+      (!('telegramMessageId' in data) || isNumRange(data.telegramMessageId, 1, 999999999999)) &&
+      (!('resultTelegramMessageId' in data) || isNumRange(data.resultTelegramMessageId, 1, 999999999999)) &&
+      (!('poTradeExecuted' in data) || data.poTradeExecuted is bool) &&
+      (!('poTradeNote' in data) || isStr(data.poTradeNote, 0, 240)) &&
+      (!('poAccountType' in data) || data.poAccountType in ['DEMO', 'REAL', 'UNKNOWN']) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidRebrandLog(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'id', 'source', 'originalText', 'rebrandedText',
+        'hadImage', 'deliveredToTelegram', 'timestamp', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'id', 'source', 'originalText', 'rebrandedText',
+        'hadImage', 'deliveredToTelegram', 'timestamp', 'createdAt', 'updatedAt'
+      ]) &&
+      data.ownerId == userId &&
+      isStr(data.id, 1, 128) &&
+      isStr(data.source, 1, 120) &&
+      isStr(data.originalText, 0, 500) &&
+      isStr(data.rebrandedText, 1, 1000) &&
+      data.hadImage is bool &&
+      data.deliveredToTelegram is bool &&
+      isStr(data.timestamp, 8, 64) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // 3. Collection Rules
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    match /users/{userId}/workspace/{workspaceId} {
+      allow get: if isOwner(userId) && isValidId(workspaceId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        isValidId(workspaceId) &&
+        isValidWorkspaceState(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(workspaceId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'activeAsset', 'activeTimeframe', 'riskResetAfterMs',
+          'config', 'dailySchedule', 'humanMessaging', 'rebrandConfig',
+          'stickerConfig', 'updatedAt'
+        ]) &&
+        isValidWorkspaceState(incoming(), userId);
+      allow delete: if isOwner(userId) && isValidId(workspaceId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /users/{userId}/signals/{signalId} {
+      allow get: if isOwner(userId) && isValidId(signalId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        isValidId(signalId) &&
+        isValidSignalRecord(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(signalId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'outcome', 'profitDelta', 'exitPrice', 'sentToTelegram',
+          'resultPostedToTelegram', 'telegramMessageId', 'resultTelegramMessageId',
+          'poTradeExecuted', 'poTradeNote', 'poAccountType', 'updatedAt'
+        ]) &&
+        isValidSignalRecord(incoming(), userId);
+      allow delete: if isOwner(userId) && isValidId(signalId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /users/{userId}/rebrandLogs/{logId} {
+      allow get: if isOwner(userId) && isValidId(logId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        isValidId(logId) &&
+        isValidRebrandLog(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(logId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}
